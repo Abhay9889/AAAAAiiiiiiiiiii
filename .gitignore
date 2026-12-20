@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# IDE / editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project data / artifacts (large or generated)
+# (be specific to avoid ignoring source packages named 'data')
+/data/
+/outputs/
+/runs/
+/wandb/
+/checkpoints/
+*.ckpt
+*.pt
+*.pth
+*.safetensors
+
+# Environment / secrets
+.env
+.env.*
+*.pem
+*.key

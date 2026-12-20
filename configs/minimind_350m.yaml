@@ -1,0 +1,84 @@
+# MiniMind — large exploration config (≈334.8M params)
+# WARNING: needs 8-bit optimizer + gradient checkpointing + bs 2-4 on a 16GB T4.
+# Chinchilla budget (~6.7B tokens) is ~8-11 days of T4 time; treat as a demo run.
+
+project:
+  name: minimind_350m
+  seed: 1337
+  drive_mount: /content/drive
+  checkpoint_dir: checkpoints/minimind_350m
+  log_dir: runs/minimind_350m
+
+model:
+  vocab_size: 32000
+  d_model: 1024
+  n_layers: 24
+  n_heads: 16
+  n_kv_heads: 8              # GQA group size 2
+  ffn_hidden: 3072
+  max_seq_len: 2048
+  rope_base: 10000.0
+  norm_eps: 1.0e-5
+  tie_embeddings: true
+  dropout: 0.0
+  use_gradient_checkpointing: true
+  use_torch_compile: false
+  sliding_window: null
+  use_moe: false
+
+train:
+  stage: pretrain
+  precision: fp16
+  batch_size: 4
+  grad_accum: 16             # effective 64 * 2048
+  max_steps: 40000
+  lr: 1.5e-4
+  min_lr_ratio: 0.1
+  warmup_steps: 1000
+  schedule: cosine
+  weight_decay: 0.1
+  betas: [0.9, 0.95]
+  grad_clip: 1.0
+  ema_decay: 0.999
+  optimizer_8bit: true       # required: bnb AdamW8bit (~3.4GB vs 5.4GB fp32 states)
+  checkpoint_every: 250
+  eval_every: 1000
+  log_every: 20
+  spike_loss_ratio: 1.3
+  resume: auto
+
+data:
+  sources: [wikipedia, fineweb_edu, code_parrot, tinystories]
+  tokenizer_type: bpe
+  tokenizer_vocab: 32000
+  min_doc_len: 200
+  dedup: minhash
+  dedup_threshold: 0.8
+  shard_tokens: 50000000
+  val_fraction: 0.01
+  cluster: {enabled: true, embedder: contrastive_small, algorithm: kmeans, k: 64}
+
+sft:
+  lr: 1.0e-5
+  epochs: 1
+  mask_assistant_only: true
+  lora: {enabled: true, r: 16, alpha: 32, dropout: 0.05,
+         targets: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]}
+
+rl:
+  algorithm: grpo
+  group_size: 4              # smaller groups: VRAM
+  kl_beta: 0.05
+  kl_ref: sft_checkpoint
+  reward_weights: {verifiable: 1.0, citation: 0.5, format: 0.3, rm: 0.7}
+
+tools:
+  search: {enabled: true, top_k: 5, provider: wikipedia_first}
+  rag: {enabled: true, chunk_tokens: 512, top_k: 6, rerank_top: 3, index: faiss_ip}
+  ocr: {enabled: true, engine: tesseract, min_confidence: 60}
+
+serving:
+  quantization: int8
+  api_port: 8000
+  max_context: 2048
+  groundedness_threshold: 0.35
