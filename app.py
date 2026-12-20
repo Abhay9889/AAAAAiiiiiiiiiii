@@ -49,8 +49,24 @@ class MiniMindService:
         self.training_active = False
 
         self.ckpt_path = _ckpt_path(self.cfg)
+        self.processed_dir = self._resolve_processed_dir()
         self._load_latest_checkpoint()
         self.tokenizer = self._load_tokenizer()
+
+    def _resolve_processed_dir(self) -> pathlib.Path:
+        """Prefer the configured processed dir; fall back to the smoke pipeline output."""
+        configured = pathlib.Path(self.cfg.data.processed_dir)
+        if (configured / "manifest.json").exists():
+            return configured
+        smoke = pathlib.Path("data/smoke_processed")
+        if (smoke / "manifest.json").exists():
+            log.warning(
+                "manifest not found in %s; falling back to smoke data at %s "
+                "(run the full data pipeline for real training)",
+                configured, smoke,
+            )
+            return smoke
+        return configured
 
     def _load_latest_checkpoint(self) -> None:
         if self.ckpt_path.exists():
@@ -63,10 +79,11 @@ class MiniMindService:
                 log.warning("failed to load checkpoint %s: %s", self.ckpt_path, e)
 
     def _load_tokenizer(self):
-        tok_path = pathlib.Path(self.cfg.data.tokenizer_path)
-        if tok_path.exists():
-            log.info("loading tokenizer %s", tok_path)
-            return load_tokenizer(tok_path)
+        candidates = [pathlib.Path(self.cfg.data.tokenizer_path), self.processed_dir / "tokenizer.json"]
+        for tok_path in candidates:
+            if tok_path.exists():
+                log.info("loading tokenizer %s", tok_path)
+                return load_tokenizer(tok_path)
         # demo tokenizer (plumbing only)
         demo_texts = ([
             "Hello, how can I help you?",
@@ -151,7 +168,8 @@ class MiniMindService:
 
     def _train_loop(self):
         cfg = self.cfg
-        manifest = pathlib.Path(cfg.data.processed_dir) / "manifest.json"
+        self.processed_dir = self._resolve_processed_dir()
+        manifest = self.processed_dir / "manifest.json"
         if not manifest.exists():
             raise FileNotFoundError(
                 f"manifest not found: {manifest}. Run the data pipeline first, then training will start automatically."
@@ -179,11 +197,20 @@ class MiniMindService:
                 except Exception as e:
                     log.warning("resume failed, starting fresh: %s", e)
 
-        loader, sampler, _ = make_dataloader(
-            manifest, split="train", seq_len=cfg.model.max_seq_len,
-            batch_size=cfg.train.batch_size, shuffle=True, seed=cfg.project.seed,
-            num_workers=0, pin_memory=(device == "cuda"), drop_last=True,
-        )
+        try:
+            loader, sampler, _ = make_dataloader(
+                manifest, split="train", seq_len=cfg.model.max_seq_len,
+                batch_size=cfg.train.batch_size, shuffle=True, seed=cfg.project.seed,
+                num_workers=0, pin_memory=(device == "cuda"), drop_last=True,
+            )
+        except ValueError as e:
+            # tiny smoke corpus: fall back to a shorter sequence length
+            log.warning("dataloader at seq_len=%d failed (%s); retrying with seq_len=256", cfg.model.max_seq_len, e)
+            loader, sampler, _ = make_dataloader(
+                manifest, split="train", seq_len=256,
+                batch_size=cfg.train.batch_size, shuffle=True, seed=cfg.project.seed,
+                num_workers=0, pin_memory=(device == "cuda"), drop_last=True,
+            )
         # restore sampler position
         if self.ckpt_path.exists():
             try:
